@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Point &amp; Ask — point your camera, learn what you see</title>
+<script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
+<style>
+body{background:#0b0d10;color:#e8e8ee;font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:1rem}
+h1{font-size:1.35rem}h1 span{color:#57d99a}
+.hint{color:#8b8b95;font-size:.9rem}
+polli-connect{display:block;margin:1rem 0}
+video{width:100%;border-radius:10px;background:#111;min-height:240px}
+#snap{width:100%;border-radius:10px;display:none;margin-top:.5rem}
+button{background:#1d9a68;color:#fff;border:0;border-radius:8px;padding:.6rem 1.2rem;font:inherit;font-weight:600;cursor:pointer;margin:.5rem .3rem 0 0}
+button:disabled{opacity:.5}
+input{width:100%;background:#18181f;color:#eee;border:1px solid #333;border-radius:8px;padding:.55rem;font:inherit;margin-top:.5rem}
+.ans{margin-top:1rem;padding:.9rem;background:#16161f;border-radius:10px;font-size:.95rem;display:none;white-space:pre-wrap}
+.chips{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.6rem}
+.chip{background:#232333;border-radius:20px;padding:.3rem .7rem;font-size:.85rem;cursor:pointer}
+.badge{margin-top:1.6rem;display:inline-block}
+</style>
+</head>
+<body>
+<h1>Point <span>&amp; Ask</span></h1>
+<p class="hint">Point your camera at anything, type a question, get a vision-model answer. Photo is analyzed by a Pollinations vision model; you spend your own Pollen.</p>
+<polli-connect></polli-connect>
+<video id="vid" autoplay playsinline muted></video>
+<img id="snap" alt="snapshot">
+<input id="q" placeholder="What is this? / What era is this building? / Is this plant edible?">
+<button id="capture">📸 Snapshot</button>
+<button id="ask" disabled>🧠 Ask</button>
+<div class="chips" id="chips"></div>
+<div class="ans" id="ans"></div>
+<a class="badge" href="https://pollinations.ai/?ref=badge"><img src="https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg" alt="Made with pollinations.ai"></a>
+<script>
+const $=s=>document.querySelector(s);
+const pc=document.querySelector('polli-connect');
+const vid=$('#vid'),snap=$('#snap');
+
+async function startCam(){
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    vid.srcObject=st;
+  }catch(e){$('#ans').textContent='Camera unavailable: '+e.message;$('#ans').style.display='block'}
+}
+startCam();
+
+$('#capture').onclick=()=>{
+  const c=document.createElement('canvas');
+  c.width=vid.videoWidth||640;c.height=vid.videoHeight||480;
+  c.getContext('2d').drawImage(vid,0,0,c.width,c.height);
+  snap.src=c.toDataURL('image/jpeg',0.85);
+  snap.style.display='block';
+  $('#ask').disabled=false;
+};
+
+const CH=['What is this?','What era/style is this?','Is this safe to touch?','How old is it?','Where is this likely taken?'];
+CH.forEach(t=>{const b=document.createElement('span');b.className='chip';b.textContent=t;b.onclick=()=>{$('#q').value=t};$('#chips').appendChild(b)});
+
+async function visionAsk(dataUrl,question){
+  const key=pc&&pc.apiKey?'?key='+encodeURIComponent(pc.apiKey):'';
+  const body={model:'openai/gpt-5.4-nano',max_tokens:180,messages:[
+    {role:'user',content:[
+      {type:'text',text:question},
+      {type:'image_url',image_url:{url:dataUrl}}]}]};
+  try{
+    const r=await fetch('https://gen.pollinations.ai/v1/chat/completions'+key,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    return (await r.json()).choices[0].message.content;
+  }catch(e){
+    // fallback: legacy text host (no vision) — explain limitation gracefully
+    const r2=await fetch('https://text.pollinations.ai/openai?referrer=point-ask',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model:'openai-fast',max_tokens:120,messages:[{role:'user',content:question+' (note: image analysis unavailable right now, answer generically)'}]})});
+    if(!r2.ok)throw new Error('HTTP '+r2.status);
+    return (await r2.json()).choices[0].message.content+'\n\n⚠️ answered without image (vision API busy)';
+  }
+}
+
+$('#ask').onclick=async()=>{
+  const q=$('#q').value.trim()||'What is this?';
+  const ans=$('#ans');ans.style.display='block';ans.textContent='Looking…';
+  try{
+    const out=await visionAsk(snap.src,q);
+    ans.textContent=out.replace(/</g,'&lt;');
+  }catch(e){ans.textContent='Error: '+e.message}
+};
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!$('#ask').disabled)$('#ask').click()});
+</script>
+</body>
+</html>
